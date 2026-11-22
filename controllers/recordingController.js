@@ -15,7 +15,7 @@ import {
 } from "../services/recordingIngestService.js";
 import { encryptField } from "../utils/fieldCipher.js";
 import { TRANSCRIPT_TEXT_CONTEXT } from "../services/transcriptService.js";
-import { resolveLanguage, resolveNoteLanguage } from "../utils/languages.js";
+import { listSupportedLanguages, resolveLanguage, resolveNoteLanguage } from "../utils/languages.js";
 import { sendErrorResponse } from "../utils/errors.js";
 import { logError } from "../utils/logging.js";
 
@@ -43,6 +43,7 @@ export async function getRecordingQuota(req, res) {
       uploadsUsed: used,
       uploadLimit: entitlements?.paid ? null : FREE_UPLOAD_LIMIT,
       uploadsRemaining: entitlements?.paid ? null : Math.max(0, FREE_UPLOAD_LIMIT - used),
+      languages: listSupportedLanguages(),
     });
   } catch (err) {
     sendErrorResponse(res, err, { fallback: "Failed to load upload status", status: 500, event: "recording.quota_failed" });
