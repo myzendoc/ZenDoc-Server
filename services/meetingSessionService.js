@@ -37,6 +37,23 @@ export function encryptSessionTitle(title) {
   return title ? encryptField(title, SESSION_TITLE_CONTEXT) : title;
 }
 
+// Video calls, voice visits and uploads share one numbering series per
+// provider, so a recording does not restart at "Visit 1".
+export async function nextVisitNumber(ownerId) {
+  if (!ownerId) return 1;
+  const latest = await MeetingSession.findOne({ createdBy: ownerId, visitNumber: { $ne: null } })
+    .sort({ visitNumber: -1 })
+    .select("visitNumber")
+    .setOptions({ includeDeleted: true })
+    .lean();
+  if (latest?.visitNumber) return latest.visitNumber + 1;
+  // First numbered visit for a provider who already has unnumbered history.
+  const existing = await MeetingSession.countDocuments({ createdBy: ownerId }).setOptions({
+    includeDeleted: true,
+  });
+  return existing + 1;
+}
+
 export async function startMeetingSession({ roomId, creatorPeerId, creatorSocketId }) {
   if (!roomId) return null;
   const now = new Date();
@@ -54,11 +71,13 @@ export async function startMeetingSession({ roomId, creatorPeerId, creatorSocket
   if (creatorSocketId !== undefined) meeting.creatorSocketId = creatorSocketId;
   await meeting.save();
 
+  const visitNumber = await nextVisitNumber(meeting.createdBy);
   const session = await MeetingSession.create({
     meetingId: meeting._id,
     roomId,
-    title: encryptSessionTitle(`Visit ${nextIndex}`),
+    title: encryptSessionTitle(`Visit ${visitNumber}`),
     sessionIndex: nextIndex,
+    visitNumber,
     startedAt: now,
     creatorPeerId: creatorPeerId || meeting.creatorPeerId,
     creatorSocketId: creatorSocketId || meeting.creatorSocketId,

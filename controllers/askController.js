@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { askQuestion, getAskStatus, isAskConfigured } from "../services/askService.js";
+import { askQuestion, clearAskHistory, getAskStatus, isAskConfigured, listAskHistory } from "../services/askService.js";
 import { getMeetingById } from "../services/meetingService.js";
 import { getMeetingSessionWithContext } from "../services/meetingSessionService.js";
 import { getCountryFromRequest, getIpFromRequest } from "../utils/audit.js";
@@ -73,6 +73,41 @@ export async function fetchAskStatus(req, res) {
     res.json(await getAskStatus(req.user?._id));
   } catch (err) {
     sendErrorResponse(res, err, { fallback: "Failed to load search status", status: 500, event: "ask.status_failed" });
+  }
+}
+
+export async function fetchAskHistory(req, res) {
+  try {
+    const scope = req.params.meetingId ? await resolveScope(req.params.meetingId) : null;
+    if (req.params.meetingId && (!scope || String(scope.owner) !== String(req.user?._id))) {
+      res.status(404).json({ error: "Meeting not found" });
+      return;
+    }
+    res.json({
+      history: await listAskHistory(req.user?._id, {
+        meetingSessionId: scope?.meetingSessionId,
+        meetingId: scope?.meetingId,
+      }),
+    });
+  } catch (err) {
+    sendErrorResponse(res, err, { fallback: "Failed to load history", status: 500, event: "ask.history_failed" });
+  }
+}
+
+export async function deleteAskHistory(req, res) {
+  try {
+    const scope = req.params.meetingId ? await resolveScope(req.params.meetingId) : null;
+    if (req.params.meetingId && (!scope || String(scope.owner) !== String(req.user?._id))) {
+      res.status(404).json({ error: "Meeting not found" });
+      return;
+    }
+    const removed = await clearAskHistory(req.user?._id, {
+      meetingSessionId: scope?.meetingSessionId,
+      meetingId: scope?.meetingId,
+    });
+    res.json({ removed });
+  } catch (err) {
+    sendErrorResponse(res, err, { fallback: "Failed to clear history", status: 500, event: "ask.history_clear_failed" });
   }
 }
 

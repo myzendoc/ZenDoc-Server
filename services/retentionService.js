@@ -5,6 +5,7 @@ import { PrivateNote } from "../models/privateNote.js";
 import { MeetingSession } from "../models/meetingSession.js";
 import { Meeting } from "../models/meeting.js";
 import { KnowledgeChunk } from "../models/knowledgeChunk.js";
+import { AskHistory } from "../models/askHistory.js";
 import { DisposalRecord } from "../models/disposalRecord.js";
 import { getRetentionCutoff, getRetentionDays } from "../models/plugins/softDelete.js";
 
@@ -14,6 +15,7 @@ const PURGE_TARGETS = [
   { name: "soapnotes", model: SoapNote },
   { name: "privatenotes", model: PrivateNote },
   { name: "knowledgechunks", model: KnowledgeChunk },
+  { name: "askhistory", model: AskHistory },
   { name: "meetingsessions", model: MeetingSession },
   { name: "meetings", model: Meeting },
 ];

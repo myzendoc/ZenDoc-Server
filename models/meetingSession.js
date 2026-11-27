@@ -8,6 +8,8 @@ const meetingSessionSchema = new mongoose.Schema(
     title: { type: String },
     autoTitle: { type: String },
     sessionIndex: { type: Number, required: true },
+    // Counts every visit a provider documents, video or audio, in one series.
+    visitNumber: { type: Number, index: true },
     startedAt: { type: Date, required: true },
     endedAt: { type: Date },
     creatorPeerId: { type: String },

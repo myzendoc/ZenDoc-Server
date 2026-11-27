@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { Meeting } from "../models/meeting.js";
 import { MeetingSession } from "../models/meetingSession.js";
 import { Transcript } from "../models/transcript.js";
-import { encryptSessionTitle, setSessionAutoTitle } from "../services/meetingSessionService.js";
+import { encryptSessionTitle, nextVisitNumber, setSessionAutoTitle } from "../services/meetingSessionService.js";
 import { encryptMeetingTitle } from "../services/meetingService.js";
 import { createSoapNote } from "../services/soapNoteService.js";
 import { generateSoaps, generateVisitTitle } from "../services/soapsService.js";
@@ -114,11 +114,13 @@ export async function ingestRecording(req, res) {
       currentSessionIndex: 1,
     });
 
+    const visitNumber = await nextVisitNumber(req.user?._id);
     const session = await MeetingSession.create({
       meetingId: meeting._id,
       roomId,
-      title: providedTitle ? encryptSessionTitle(providedTitle) : undefined,
+      title: encryptSessionTitle(providedTitle || `Visit ${visitNumber}`),
       sessionIndex: 1,
+      visitNumber,
       startedAt,
       endedAt: new Date(),
       createdBy: req.user?._id,

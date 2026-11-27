@@ -13,11 +13,11 @@ import { sanitizeSoapContent } from "../utils/clinicalHtml.js";
 
 const EXPECTED = {
   soap: ["subjective", "objective", "assessment", "plan"],
-  dap: ["data", "assessment", "plan"],
-  birp: ["behavior", "intervention", "response", "plan"],
-  pie: ["problem", "intervention", "evaluation"],
-  girp: ["goal", "intervention", "response", "plan"],
-  patient_summary: ["summary", "instructions", "warning_signs", "followup"],
+  dap: ["patient_info", "data", "assessment", "plan"],
+  birp: ["patient_info", "emergency_contact", "behavior", "intervention", "response", "plan"],
+  pie: ["patient_info", "problem", "intervention", "evaluation"],
+  girp: ["patient_info", "goal", "intervention", "response", "plan"],
+  patient_summary: ["letter"],
   doctors_letter: ["letter"],
 };
 
@@ -59,12 +59,18 @@ test("every template has a usable prompt and section metadata", () => {
     for (const section of template.sections) {
       assert.ok(section.key, `${template.id} section missing key`);
       assert.ok(section.label, `${template.id} section missing label`);
-      assert.ok(section.initial, `${template.id} section missing initial`);
     }
     const instruction = buildTemplateInstruction(template.id);
     assert.ok(instruction.length > 200, `${template.id} prompt looks too thin`);
-    assert.ok(/Never invent/i.test(instruction), `${template.id} prompt lacks the no-fabrication rule`);
+    assert.ok(
+      /Never invent|Never come up with your own|Never fabricate/i.test(instruction),
+      `${template.id} prompt lacks the no-fabrication rule`
+    );
     assert.ok(/HTML/i.test(instruction), `${template.id} prompt does not ask for HTML`);
+    assert.ok(
+      /client|customer/i.test(instruction) === false || /Never call them a client/.test(instruction),
+      `${template.id} prompt may let the model say "client"`
+    );
   }
 });
 
@@ -92,17 +98,35 @@ test("the sanitiser still drops keys no template defines", () => {
 test("the patient summary is the only patient-facing format", () => {
   const patientFacing = listNoteTemplates().filter((item) => item.patientFacing).map((item) => item.id);
   assert.deepEqual(patientFacing, ["patient_summary"]);
-  assert.ok(/eighth-grade|plain language|plain words/i.test(buildTemplateInstruction("patient_summary")));
+  const instruction = buildTemplateInstruction("patient_summary");
+  assert.ok(/accessible language a non-medical reader/i.test(instruction));
+  assert.ok(/Do not include headings or subheadings/i.test(instruction), "the letter must be heading-free");
 });
 
 test("the doctor's letter refuses to invent clinician identity", () => {
   const instruction = buildTemplateInstruction("doctors_letter");
-  assert.ok(instruction.includes("[Clinician name]"));
-  assert.ok(instruction.includes("[Signature]"));
-  assert.ok(/never invent them/i.test(instruction));
+  assert.ok(instruction.includes("[Clinician's Full Name]"));
+  assert.ok(instruction.includes("[Authorised Signature]"));
+  assert.ok(/Never fabricate clinician credentials/i.test(instruction));
 });
 
-test("mental health formats are labelled for the right clinicians", () => {
-  assert.match(getNoteTemplate("birp").audience, /mental health/i);
-  assert.match(getNoteTemplate("dap").audience, /therapist|counsell/i);
+test("the therapy formats require paragraphs, never bullets", () => {
+  for (const id of ["dap", "birp", "pie", "girp"]) {
+    const instruction = buildTemplateInstruction(id);
+    assert.ok(/Never use <ul>/.test(instruction), `${id} allows bullet lists`);
+    assert.ok(/complete, connected paragraphs/i.test(instruction), `${id} does not require paragraphs`);
+  }
+});
+
+test("session metadata reaches the prompts that ask for it", () => {
+  const withMeta = buildTemplateInstruction("girp", { visitDate: "2026-11-27", durationMinutes: 30 });
+  assert.ok(withMeta.includes("Date of Therapy Session: 2026-11-27"));
+  assert.ok(withMeta.includes("Session Duration: 30 minutes"));
+  assert.ok(!buildTemplateInstruction("girp").includes("Known session metadata"));
+});
+
+test("no template carries an audience label any more", () => {
+  for (const template of listNoteTemplates()) {
+    assert.equal(template.audience, undefined, `${template.id} still has an audience label`);
+  }
 });

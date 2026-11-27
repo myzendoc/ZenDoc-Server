@@ -123,7 +123,10 @@ for (const template of listNoteTemplates()) {
   });
   check(`${template.id}: sends its own prompt`, () => {
     const instruction = calls.find((entry) => entry.params)?.params?.config?.systemInstruction || "";
-    assert.ok(instruction.includes("Never invent"), "the shared no-fabrication rule is missing");
+    assert.ok(
+      /Never invent|Never come up with your own|Never fabricate/i.test(instruction),
+      "the no-fabrication rule is missing"
+    );
     assert.ok(instruction.length > 200, "the prompt looks truncated");
   });
 }

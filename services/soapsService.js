@@ -57,7 +57,7 @@ function languageInstruction(language) {
   return `\n\nWrite every section of the note in ${name}, the language of the consultation. Keep drug names, dosages, lab names and ICD/CPT codes in their internationally recognised form. Do not translate the transcript into English first.`;
 }
 
-export async function generateClinicalNote(transcript, { language, template } = {}) {
+export async function generateClinicalNote(transcript, { language, template, visitDate, durationMinutes } = {}) {
   if (!transcript) return null;
 
   const templateId = resolveTemplateId(template);
@@ -68,7 +68,7 @@ export async function generateClinicalNote(transcript, { language, template } = 
       model: MODEL,
       contents: [{ role: "user", parts: [{ text: transcript }] }],
       config: {
-        systemInstruction: `${buildTemplateInstruction(templateId)}${languageInstruction(language)}`,
+        systemInstruction: `${buildTemplateInstruction(templateId, { visitDate, durationMinutes })}${languageInstruction(language)}`,
         responseMimeType: "application/json",
         responseSchema: buildSchema(definition),
       },

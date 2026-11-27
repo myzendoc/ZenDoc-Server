@@ -48,7 +48,7 @@ const AUTO_TITLE_PATTERN = /^(session|visit|meeting)\s*\d*$/i;
 function normalizeSessionTitle(record, meeting) {
   const sessionTitle = typeof record?.title === "string" ? record.title.trim() : "";
   const meetingTitle = typeof meeting?.title === "string" ? meeting.title.trim() : "";
-  const index = Number(record?.sessionIndex);
+  const index = Number(record?.visitNumber ?? record?.sessionIndex);
   // A scheduled meeting with no visits yet keeps the title the provider gave it.
   if (!Number.isFinite(index) || index <= 0) return sessionTitle || meetingTitle || "Meeting";
   const fallback = `Visit ${index}`;
@@ -69,7 +69,7 @@ function serializeSessionRecord(record, req) {
   const clientBase = buildClientBase(req);
   const joinLink = `${clientBase}/room/${meeting.roomId}`;
 
-  const index = Number(record?.sessionIndex);
+  const index = Number(record?.visitNumber ?? record?.sessionIndex);
   return {
     ...meeting,
     title: normalizeSessionTitle(record, meeting),

@@ -40,7 +40,7 @@ import {
   openBreakGlass,
 } from "../controllers/breakGlassController.js";
 import { getAnalyticsSummary } from "../controllers/analyticsController.js";
-import { askAboutMeeting, askAcrossRecords, askConfigured, fetchAskStatus } from "../controllers/askController.js";
+import { askAboutMeeting, askAcrossRecords, askConfigured, deleteAskHistory, fetchAskHistory, fetchAskStatus } from "../controllers/askController.js";
 import { getRecordingQuota, ingestRecording } from "../controllers/recordingController.js";
 import { MAX_RECORDING_BYTES } from "../services/recordingIngestService.js";
 import {
@@ -178,5 +178,9 @@ router.post(
 router.get("/ask/status", requireAuth, fetchAskStatus);
 router.post("/ask", requireAuth, askRateLimit, askConfigured, askAcrossRecords);
 router.post("/ask/meeting/:meetingId", requireAuth, askRateLimit, askConfigured, askAboutMeeting);
+router.get("/ask/history", requireAuth, fetchAskHistory);
+router.delete("/ask/history", requireAuth, deleteAskHistory);
+router.get("/ask/history/:meetingId", requireAuth, fetchAskHistory);
+router.delete("/ask/history/:meetingId", requireAuth, deleteAskHistory);
 
 export default router;

@@ -1,7 +1,8 @@
 import { KnowledgeChunk } from "../models/knowledgeChunk.js";
+import { AskHistory } from "../models/askHistory.js";
 import { Meeting } from "../models/meeting.js";
 import { MeetingSession } from "../models/meetingSession.js";
-import { decryptFieldOrNull } from "../utils/fieldCipher.js";
+import { decryptFieldOrNull, encryptField } from "../utils/fieldCipher.js";
 import { CHUNK_TEXT_CONTEXT } from "./knowledgeIndexService.js";
 import { MEETING_TITLE_CONTEXT } from "./meetingService.js";
 import { SESSION_AUTO_TITLE_CONTEXT, SESSION_TITLE_CONTEXT } from "./meetingSessionService.js";
@@ -17,17 +18,38 @@ const CANDIDATE_LIMIT = 1500;
 const DEFAULT_TOP_K = 8;
 const SCOPED_TOP_K = 14;
 const MIN_SCORE = 0.3;
-const EXCERPT_CHARS = 320;
+const HISTORY_LIMIT = 50;
+export const ASK_QUESTION_CONTEXT = "AskHistory.question";
+export const ASK_ANSWER_CONTEXT = "AskHistory.answer";
 
-const SYSTEM_INSTRUCTION = `You are a clinical records assistant for one healthcare provider. Answer only from the numbered record excerpts supplied in the prompt.
+const SYSTEM_INSTRUCTION = `You are a clinical records assistant for one healthcare provider. Answer only from the record excerpts supplied in the prompt.
 
 Rules:
-- Cite the excerpts you used as [1], [2] and so on, inline, right after the statement they support.
-- If the excerpts do not contain the answer, say so plainly and do not speculate. Never invent clinical detail.
+- Be brief. Lead with the direct answer in one or two sentences. Add detail only when it is clinically necessary.
+- Never use markdown. No asterisks, no bold, no italics, no headings, no numbered lists. Plain sentences only.
+- Where a list genuinely helps, use a hyphen at the start of the line and nothing else.
+- Do not cite sources, do not write [1] or [2], and do not refer to "excerpts", "records provided" or "the transcript".
+- Call the person the patient. Never call them a client, a user or a customer.
+- Use clinical terminology a clinician would use: presenting complaint, onset, differential, management plan.
 - Quote values, doses, dates and measurements exactly as they appear.
-- Be concise. Lead with the direct answer, then the supporting detail.
-- Answer in the same language the question was asked in.
-- You are addressing the treating provider, so clinical terminology is appropriate.`;
+- If the records do not contain the answer, say so in one sentence. Never speculate or invent clinical detail.
+- Answer in the same language the question was asked in.`;
+
+// Belt and braces: the prompt forbids markdown, this removes any that survives.
+export function stripMarkdown(text) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/gi, ""))
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1$2")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*[*+]\s+/gm, "- ")
+    .replace(/^\s*\d+\.\s+/gm, "- ")
+    .replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
 export function isAskConfigured() {
   return isEmbeddingConfigured();
@@ -230,7 +252,6 @@ export async function askQuestion({ question, actor, meetingId, meetingSessionId
       answer: candidates
         ? "Nothing in your records matches that question."
         : "There is nothing indexed yet. Records are searchable once a visit has notes or a transcript.",
-      sources: [],
       searched: candidates,
     };
   }
@@ -242,18 +263,81 @@ export async function askQuestion({ question, actor, meetingId, meetingSessionId
       today: new Date().toISOString().slice(0, 10),
     });
     if (!answer) return { error: "No answer came back, try again", status: 502 };
-    return {
-      answer,
-      searched: candidates,
-      sources: sources.map(({ text, descriptor, score, ...rest }) => ({
-        ...rest,
-        excerpt: text.length > EXCERPT_CHARS ? `${text.slice(0, EXCERPT_CHARS)}…` : text,
-      })),
-    };
+    const clean = stripMarkdown(answer);
+    const entry = await recordHistory({
+      ownerId,
+      question: prompt,
+      answer: clean,
+      scoped,
+      meetingId,
+      meetingSessionId,
+    });
+    // Sources stay server-side for the audit entry; the panel shows the answer alone.
+    return { answer: clean, searched: candidates, historyId: entry?._id ? String(entry._id) : "" };
   } catch (err) {
     logError("ask.answer_failed", err);
     return { error: "AI search is unavailable right now", status: 502 };
   }
+}
+
+async function recordHistory({ ownerId, question, answer, scoped, meetingId, meetingSessionId }) {
+  try {
+    const entry = await AskHistory.create({
+      ownerId,
+      scope: scoped ? "meeting" : "all_records",
+      meetingId: meetingId || undefined,
+      meetingSessionId: meetingSessionId || undefined,
+      question: encryptField(question, ASK_QUESTION_CONTEXT),
+      answer: encryptField(answer, ASK_ANSWER_CONTEXT),
+    });
+    // Keep the trail short so old questions are not held indefinitely.
+    const stale = await AskHistory.find({ ownerId })
+      .sort({ createdAt: -1 })
+      .skip(HISTORY_LIMIT)
+      .select("_id")
+      .lean();
+    if (stale.length) {
+      await AskHistory.deleteMany({ _id: { $in: stale.map((row) => row._id) } }).setOptions({
+        includeDeleted: true,
+      });
+    }
+    return entry;
+  } catch (err) {
+    logError("ask.history_write_failed", err);
+    return null;
+  }
+}
+
+export async function listAskHistory(ownerId, { meetingSessionId, meetingId, limit = 25 } = {}) {
+  if (!ownerId) return [];
+  const filter = { ownerId };
+  if (meetingSessionId) filter.meetingSessionId = meetingSessionId;
+  else if (meetingId) filter.meetingId = meetingId;
+  else filter.scope = "all_records";
+
+  const rows = await AskHistory.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(Math.min(Number(limit) || 25, HISTORY_LIMIT))
+    .lean();
+
+  return rows
+    .map((row) => ({
+      id: String(row._id),
+      question: decryptFieldOrNull(row.question, ASK_QUESTION_CONTEXT) ?? "",
+      answer: decryptFieldOrNull(row.answer, ASK_ANSWER_CONTEXT) ?? "",
+      askedAt: row.createdAt,
+    }))
+    .filter((row) => row.question);
+}
+
+export async function clearAskHistory(ownerId, { meetingSessionId, meetingId } = {}) {
+  if (!ownerId) return 0;
+  const filter = { ownerId };
+  if (meetingSessionId) filter.meetingSessionId = meetingSessionId;
+  else if (meetingId) filter.meetingId = meetingId;
+  else filter.scope = "all_records";
+  const result = await AskHistory.deleteMany(filter).setOptions({ includeDeleted: true });
+  return result?.deletedCount || 0;
 }
 
 export async function getAskStatus(ownerId) {
