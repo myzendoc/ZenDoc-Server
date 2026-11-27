@@ -22,7 +22,7 @@ import {
   regenerateRecoveryCodes,
   verifyMfaChallenge,
 } from "../services/userService.js";
-import { sendOtpEmail, sendPasswordResetEmail } from "../utils/mailer.js";
+import { sendOtpEmail, sendPasswordResetEmail, sendWelcomeEmail } from "../utils/mailer.js";
 import {
   findValidTrustedDevice,
   issueTrustedDevice,
@@ -77,6 +77,10 @@ export async function signup(req, res) {
     }
     const code = await issueOtpForUser(result.user?._id);
     await sendOtpEmail(result.user?.email, code);
+    // Welcome mail must never block or fail the signup itself.
+    sendWelcomeEmail({ email: result.user?.email, firstName: result.user?.firstName }).catch((err) =>
+      logError("auth.welcome_email_failed", err)
+    );
     res.json({ requiresVerification: true, email: result.user?.email });
   } catch (err) {
     sendErrorResponse(res, err, { fallback: "Failed to sign up", status: 400, event: "auth.signup_failed" });

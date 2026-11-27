@@ -21,6 +21,7 @@ import {
   renameNotesMeeting,
   generateMeetingNote,
   fetchNoteTemplates,
+  getInviteChannels,
 } from "../controllers/dashboardController.js";
 import {
   deactivateUserAccount,
@@ -141,6 +142,7 @@ router.post("/dashboard/meetings/:id/private-notes", requireAuth, createPrivateM
 router.get("/dashboard/meetings/:id/private-notes", requireAuth, getPrivateMeetingNotes);
 router.patch("/dashboard/meetings/:id/private-notes/:noteId", requireAuth, updatePrivateMeetingNote);
 router.get("/note-templates", requireAuth, fetchNoteTemplates);
+router.get("/invite-channels", requireAuth, getInviteChannels);
 router.get("/notes/meetings", requireAuth, listNotesMeetings);
 router.get("/notes/meetings/:id", requireAuth, getNotesMeeting);
 router.patch("/notes/meetings/:id", requireAuth, renameNotesMeeting);

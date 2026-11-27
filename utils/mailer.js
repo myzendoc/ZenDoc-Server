@@ -244,3 +244,17 @@ export async function sendSoapReadyEmail({ email, roomId }) {
     html,
   });
 }
+
+export async function sendWelcomeEmail({ email, firstName }) {
+  if (!email) return;
+  const name = String(firstName || "").trim();
+  const html = `
+    <p>Hi ${escapeHtml(name) || "there"},</p>
+    <p><strong>Welcome to ZenDoc!</strong></p>
+    <p>We're glad to have you with us. ZenDoc makes healthcare consultations simpler with secure video calls, AI-powered clinical notes, and seamless patient communication.</p>
+    <p>Your account is ready, and you can start exploring everything ZenDoc has to offer.</p>
+    <p>Thank you for choosing ZenDoc. We're looking forward to being part of your journey.</p>
+    <p>Best regards,<br/>ZenDoc Team</p>
+  `;
+  await sendTemplateEmail({ to: email, subject: "Welcome to ZenDoc", html });
+}

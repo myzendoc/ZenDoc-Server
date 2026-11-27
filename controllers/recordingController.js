@@ -7,7 +7,7 @@ import { encryptMeetingTitle } from "../services/meetingService.js";
 import { createSoapNote } from "../services/soapNoteService.js";
 import { generateSoaps, generateVisitTitle } from "../services/soapsService.js";
 import { indexInBackground, indexSessionArtifacts } from "../services/knowledgeIndexService.js";
-import { getUserEntitlements } from "../services/entitlementService.js";
+import { FREE_SOAP_TRANSCRIPT_LIMIT, getUserEntitlements } from "../services/entitlementService.js";
 import {
   isAcceptedRecordingType,
   isRecordingTranscriptionConfigured,
@@ -33,17 +33,28 @@ async function countUploads(userId) {
   return Meeting.countDocuments({ createdBy: userId, source: "upload" }).setOptions({ includeDeleted: true });
 }
 
+// A voice visit produces a transcript, so it draws on the same free allowance
+// as a video visit rather than being unlimited.
+async function countVisits(userId) {
+  return MeetingSession.countDocuments({ createdBy: userId }).setOptions({ includeDeleted: true });
+}
+
 export async function getRecordingQuota(req, res) {
   try {
     const entitlements = await getUserEntitlements(req.user?._id);
     const used = await countUploads(req.user?._id);
+    const visits = await countVisits(req.user?._id);
     res.json({
+      languages: listSupportedLanguages(),
+      visitsUsed: visits,
+      visitLimit: entitlements?.paid ? null : FREE_SOAP_TRANSCRIPT_LIMIT,
+      visitsRemaining: entitlements?.paid ? null : Math.max(0, FREE_SOAP_TRANSCRIPT_LIMIT - visits),
+      limitMessage: `Free accounts get ${FREE_SOAP_TRANSCRIPT_LIMIT} documented visits. Upgrade for unlimited visits.`,
       configured: isRecordingTranscriptionConfigured(),
       paid: Boolean(entitlements?.paid),
       uploadsUsed: used,
       uploadLimit: entitlements?.paid ? null : FREE_UPLOAD_LIMIT,
       uploadsRemaining: entitlements?.paid ? null : Math.max(0, FREE_UPLOAD_LIMIT - used),
-      languages: listSupportedLanguages(),
     });
   } catch (err) {
     sendErrorResponse(res, err, { fallback: "Failed to load upload status", status: 500, event: "recording.quota_failed" });
@@ -72,8 +83,19 @@ export async function ingestRecording(req, res) {
       return;
     }
 
+    const entitlements = await getUserEntitlements(req.user?._id);
+    if (kind === "voice_visit" && !entitlements?.paid) {
+      const visits = await countVisits(req.user?._id);
+      if (visits >= FREE_SOAP_TRANSCRIPT_LIMIT) {
+        res.status(402).json({
+          error: `Free accounts get ${FREE_SOAP_TRANSCRIPT_LIMIT} documented visits. Upgrade for unlimited visits.`,
+          code: "visit_limit_reached",
+        });
+        return;
+      }
+    }
+
     if (kind === "upload") {
-      const entitlements = await getUserEntitlements(req.user?._id);
       if (!entitlements?.paid) {
         const used = await countUploads(req.user?._id);
         if (used >= FREE_UPLOAD_LIMIT) {

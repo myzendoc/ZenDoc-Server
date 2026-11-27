@@ -22,6 +22,7 @@ import { getTranscriptsByRoom } from "../services/transcriptService.js";
 import { FREE_SOAP_TRANSCRIPT_LIMIT, getUserEntitlements, isFreeSessionLimitExceeded } from "../services/entitlementService.js";
 import { isUserIdActive } from "../services/userService.js";
 import { sendPatientMeetingInviteEmail } from "../utils/mailer.js";
+import { buildInviteMessage, isSmsConfigured, normalizePhoneNumber, sendSms } from "../utils/sms.js";
 import { sendErrorResponse } from "../utils/errors.js";
 import { canAccessMeeting, serializePublicMeeting } from "../utils/authorization.js";
 
@@ -164,7 +165,24 @@ export async function invitePatientToMeeting(req, res) {
 
     const email = String(req.body?.email || "").trim().toLowerCase();
     const patientName = String(req.body?.patientName || "").trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const channel = req.body?.channel === "sms" ? "sms" : "email";
+    const phone = normalizePhoneNumber(req.body?.phone);
+
+    if (channel === "sms") {
+      if (!isSmsConfigured()) {
+        res.status(503).json({ error: "Text invitations are not configured on this server" });
+        return;
+      }
+      const entitlements = await getUserEntitlements(req.user?._id);
+      if (!entitlements?.paid) {
+        res.status(402).json({ error: "Text invitations are a premium feature", code: "sms_requires_premium" });
+        return;
+      }
+      if (!phone) {
+        res.status(400).json({ error: "Enter a valid phone number in international format, for example +14155550123" });
+        return;
+      }
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({ error: "Enter a valid patient email address" });
       return;
     }
@@ -176,17 +194,21 @@ export async function invitePatientToMeeting(req, res) {
       "Your healthcare provider";
     const joinLink = `${buildClientBase(req)}/room/${meeting.roomId}`;
 
-    await sendPatientMeetingInviteEmail({
-      email,
-      patientName,
-      providerName,
-      meetingTitle: meeting.title,
-      scheduledFor: meeting.scheduledFor,
-      roomId: meeting.roomId,
-      joinLink,
-    });
+    if (channel === "sms") {
+      await sendSms({ to: phone, body: buildInviteMessage({ joinLink }) });
+    } else {
+      await sendPatientMeetingInviteEmail({
+        email,
+        patientName,
+        providerName,
+        meetingTitle: meeting.title,
+        scheduledFor: meeting.scheduledFor,
+        roomId: meeting.roomId,
+        joinLink,
+      });
+    }
 
-    res.json({ message: `Invitation sent to ${email}` });
+    res.json({ message: `Invitation sent to ${channel === "sms" ? phone : email}` });
   } catch (err) {
     sendErrorResponse(res, err, { fallback: "Failed to send invitation", status: 502, event: "meeting.invitation_email_failed" });
   }
@@ -474,6 +496,19 @@ export async function createMeetingNote(req, res) {
     res.json({ note });
   } catch (err) {
     res.status(400).json({ error: "Failed to save note" });
+  }
+}
+
+export async function getInviteChannels(req, res) {
+  try {
+    const entitlements = await getUserEntitlements(req.user?._id);
+    res.json({
+      email: true,
+      sms: isSmsConfigured(),
+      smsRequiresUpgrade: isSmsConfigured() && !entitlements?.paid,
+    });
+  } catch (err) {
+    sendErrorResponse(res, err, { fallback: "Failed to load invite options", status: 500, event: "meeting.invite_options_failed" });
   }
 }
 
