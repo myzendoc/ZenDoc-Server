@@ -63,6 +63,7 @@ export async function translateUtterance(text, { from, to }) {
 - Translate the meaning, not word by word. Keep it natural to say aloud.
 - If the text is not intelligible speech, reply with an empty string.`,
         temperature: 0.1,
+        thinkingConfig: { thinkingBudget: 0 },
       },
     });
     return response?.text?.trim() || "";

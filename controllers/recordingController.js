@@ -134,6 +134,7 @@ export async function ingestRecording(req, res) {
       endedAt: new Date(),
       sessionsCount: 1,
       currentSessionIndex: 1,
+      creatorPeerId: "provider",
     });
 
     const visitNumber = await nextVisitNumber(req.user?._id);
@@ -148,14 +149,20 @@ export async function ingestRecording(req, res) {
       createdBy: req.user?._id,
     });
 
-    await Transcript.create({
-      roomId,
-      peerId: kind === "voice_visit" ? "voice-visit" : "upload",
-      sessionIndex: 1,
-      meetingSessionId: session._id,
-      language: transcription.language || undefined,
-      text: encryptField(transcription.text, TRANSCRIPT_TEXT_CONTEXT),
-    });
+    // Diarised turns become separate rows; speaker 0 is treated as the provider.
+    const turns = transcription.turns?.length
+      ? transcription.turns
+      : [{ speaker: 0, text: transcription.text }];
+    for (const turn of turns) {
+      await Transcript.create({
+        roomId,
+        peerId: turn.speaker === 0 ? "provider" : `speaker-${turn.speaker}`,
+        sessionIndex: 1,
+        meetingSessionId: session._id,
+        language: transcription.language || undefined,
+        text: encryptField(turn.text, TRANSCRIPT_TEXT_CONTEXT),
+      });
+    }
 
     const content = await generateSoaps(transcription.text, { language });
     let note = null;

@@ -89,6 +89,7 @@ export async function generateAssist(transcript, { language } = {}) {
         responseMimeType: "application/json",
         responseSchema: schema,
         temperature: 0.2,
+        thinkingConfig: { thinkingBudget: 0 },
       },
     });
     const raw = response?.text?.trim();

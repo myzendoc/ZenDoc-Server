@@ -36,6 +36,43 @@ async function distinctActiveProviders(since) {
   return ids.length;
 }
 
+// Which features providers actually reach for, counted from the audit trail.
+const FEATURE_MATCHERS = [
+  { feature: "Video visits", match: (log) => /meeting\.join|addUserCall/i.test(log.action || "") },
+  { feature: "Voice visits & uploads", match: (log) => /\/recordings/i.test(log.path || "") },
+  { feature: "AI search (Ask)", match: (log) => /^ask\./i.test(log.action || "") },
+  { feature: "Clinical note templates", match: (log) => /\/generate$/i.test(log.path || "") },
+  { feature: "Medical assistant", match: (log) => /setTranscriptLanguage|assist/i.test(log.action || "") },
+  { feature: "Live translation", match: (log) => /translation/i.test(log.action || "") },
+  { feature: "Patient invitations", match: (log) => /invitations/i.test(log.path || "") },
+  { feature: "Private notes", match: (log) => /private-notes/i.test(log.path || "") },
+];
+
+async function featureUsage() {
+  const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+  const logs = await AuditLog.find(
+    { createdAt: { $gte: since }, status: "success" },
+    { action: 1, path: 1 }
+  )
+    .limit(50000)
+    .lean();
+
+  const counts = new Map(FEATURE_MATCHERS.map((row) => [row.feature, 0]));
+  for (const log of logs) {
+    for (const matcher of FEATURE_MATCHERS) {
+      if (matcher.match(log)) {
+        counts.set(matcher.feature, counts.get(matcher.feature) + 1);
+        break;
+      }
+    }
+  }
+  const list = [...counts.entries()]
+    .map(([feature, count]) => ({ feature, count }))
+    .filter((row) => row.count > 0)
+    .sort((a, b) => b.count - a.count);
+  return { list, top: list[0]?.feature || "", windowDays: 90 };
+}
+
 export async function getAdminAnalytics() {
   const catalog = getPlanCatalog();
   const { today, week, month } = windowStarts();
@@ -83,7 +120,9 @@ export async function getAdminAnalytics() {
   );
   const totalMinutes = Math.round((durations[0]?.ms || 0) / 60000);
 
+  const features = await featureUsage();
   return {
+    featureUsage: features,
     providers: { total: totalProviders, active: activeProviders, admins: totalAdmins },
     // peerIds are per-visit, so this is attendances rather than distinct humans.
     patients: { attendances: patientAttendances },

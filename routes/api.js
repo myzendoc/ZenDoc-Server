@@ -22,6 +22,8 @@ import {
   generateMeetingNote,
   fetchNoteTemplates,
   getInviteChannels,
+  translateMeetingNote,
+  submitEnterpriseEnquiry,
 } from "../controllers/dashboardController.js";
 import {
   deactivateUserAccount,
@@ -43,6 +45,7 @@ import {
 import { getAnalyticsSummary } from "../controllers/analyticsController.js";
 import { askAboutMeeting, askAcrossRecords, askConfigured, deleteAskHistory, fetchAskHistory, fetchAskStatus } from "../controllers/askController.js";
 import { getRecordingQuota, ingestRecording } from "../controllers/recordingController.js";
+import { getTaskBoard } from "../controllers/taskController.js";
 import { MAX_RECORDING_BYTES } from "../services/recordingIngestService.js";
 import {
   createCheckoutSession,
@@ -127,6 +130,7 @@ router.post("/group/members/:userId/deactivate", requireAuth, postDeactivateMemb
 router.post("/group/members/:userId/reactivate", requireAuth, postReactivateMember);
 router.post("/group/leave", requireAuth, postLeave);
 router.get("/billing/plans", listBillingPlans);
+router.post("/enterprise-enquiry", invitationRateLimit, submitEnterpriseEnquiry);
 router.post("/billing/checkout-session", requireAuth, createCheckoutSession);
 router.get("/billing/status", requireAuth, getBillingStatus);
 router.post("/billing/portal-session", requireAuth, createPortalSession);
@@ -147,6 +151,7 @@ router.get("/notes/meetings", requireAuth, listNotesMeetings);
 router.get("/notes/meetings/:id", requireAuth, getNotesMeeting);
 router.patch("/notes/meetings/:id", requireAuth, renameNotesMeeting);
 router.post("/notes/meetings/:id/generate", requireAuth, askRateLimit, generateMeetingNote);
+router.post("/notes/meetings/:id/notes/:noteId/translate", requireAuth, askRateLimit, translateMeetingNote);
 router.delete("/notes/meetings/:id", requireAuth, deleteNotesMeeting);
 
 router.get("/public/meetings/:roomId", getPublicMeeting);
@@ -177,6 +182,7 @@ router.post(
   ingestRecording
 );
 
+router.get("/tasks", requireAuth, askRateLimit, getTaskBoard);
 router.get("/ask/status", requireAuth, fetchAskStatus);
 router.post("/ask", requireAuth, askRateLimit, askConfigured, askAcrossRecords);
 router.post("/ask/meeting/:meetingId", requireAuth, askRateLimit, askConfigured, askAboutMeeting);

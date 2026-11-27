@@ -1,12 +1,13 @@
 import { generateAssist, isAssistantConfigured } from "./medicalAssistantService.js";
 import { getRoomEntitlements } from "./entitlementService.js";
+import { saveAssistantNote } from "./assistantNoteService.js";
 import { logError } from "../utils/logging.js";
 
 export const FREE_ASSIST_LIMIT = 3;
 // Enough new speech to be worth a run, and a floor between runs so a long
 // consultation does not turn into a stream of model calls.
-const MIN_NEW_CHARS = 180;
-const MIN_INTERVAL_MS = 20 * 1000;
+const MIN_NEW_CHARS = 110;
+const MIN_INTERVAL_MS = 12 * 1000;
 
 const rooms = new Map();
 
@@ -66,7 +67,7 @@ function quotaPayload(state, limit) {
 }
 
 // Returns the payload to emit, or null when this turn should not run.
-export async function maybeAssist(roomId, { language, force = false } = {}) {
+export async function maybeAssist(roomId, { language, force = false, session = null } = {}) {
   if (!roomId || !isAssistantConfigured()) return null;
   const state = ensure(roomId);
   if (state.running) return null;
@@ -89,6 +90,16 @@ export async function maybeAssist(roomId, { language, force = false } = {}) {
     if (!result) return null;
     state.assistsUsed += 1;
     state.latest = result;
+    if (session) {
+      saveAssistantNote({
+        meetingId: session.meetingId,
+        meetingSessionId: session.sessionId,
+        roomId,
+        createdBy: session.createdBy,
+        followUps: result.followUps,
+        diagnostics: result.diagnostics,
+      }).catch((err) => logError("assistant.note_persist_failed", err));
+    }
     return { ...result, ...quotaPayload(state, limit) };
   } catch (err) {
     logError("assistant.run_failed", err);

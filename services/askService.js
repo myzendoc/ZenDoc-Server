@@ -172,7 +172,11 @@ async function answerFromSources({ question, sources, today }) {
         parts: [{ text: `Today is ${today}.\n\nRecord excerpts:\n\n${context}\n\nQuestion: ${question}` }],
       },
     ],
-    config: { systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.2 },
+    config: {
+      systemInstruction: SYSTEM_INSTRUCTION,
+      temperature: 0.2,
+      thinkingConfig: { thinkingBudget: 0 },
+    },
   });
   return response?.text?.trim() || "";
 }

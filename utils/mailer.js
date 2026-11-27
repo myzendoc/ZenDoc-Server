@@ -258,3 +258,16 @@ export async function sendWelcomeEmail({ email, firstName }) {
   `;
   await sendTemplateEmail({ to: email, subject: "Welcome to ZenDoc", html });
 }
+
+export async function sendEnterpriseEnquiryEmail(fields = {}) {
+  const to = String(process.env.SALES_EMAIL || "info@myzendoc.com").trim();
+  const rows = Object.entries(fields)
+    .filter(([, value]) => String(value || "").trim())
+    .map(([key, value]) => `<tr><td><strong>${escapeHtml(key)}</strong></td><td>${escapeHtml(String(value))}</td></tr>`)
+    .join("");
+  await sendTemplateEmail({
+    to,
+    subject: `ZenDoc Enterprise enquiry — ${escapeHtml(String(fields.organisation || "Unknown organisation"))}`,
+    html: `<p>A new Enterprise enquiry was submitted.</p><table>${rows}</table>`,
+  });
+}

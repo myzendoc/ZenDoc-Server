@@ -71,6 +71,7 @@ export async function generateClinicalNote(transcript, { language, template, vis
         systemInstruction: `${buildTemplateInstruction(templateId, { visitDate, durationMinutes })}${languageInstruction(language)}`,
         responseMimeType: "application/json",
         responseSchema: buildSchema(definition),
+        thinkingConfig: { thinkingBudget: 0 },
       },
     });
     const raw = response?.text?.trim();
@@ -112,6 +113,7 @@ export async function generateVisitTitle(transcript, { language } = {}) {
         systemInstruction: `${TITLE_INSTRUCTION}${languageInstruction(language)}`,
         temperature: 0.2,
         maxOutputTokens: 500,
+        thinkingConfig: { thinkingBudget: 0 },
       },
     });
     const title = response?.text?.trim().replace(/^["'\s]+|["'\s.]+$/g, "").slice(0, 80);
@@ -119,5 +121,41 @@ export async function generateVisitTitle(transcript, { language } = {}) {
   } catch (err) {
     logError("soap.title_failed", err);
     return "";
+  }
+}
+
+// Translates a finished note for reading. The stored note and the transcript
+// are untouched; this is a view, not an edit.
+export async function translateNoteContent(content, { to }) {
+  const target = getLanguageName(to);
+  const entries = Object.entries(content || {}).filter(([, value]) => String(value || "").trim());
+  if (!target || !entries.length) return null;
+
+  try {
+    const response = await getAgentPlatformClient().models.generateContent({
+      model: MODEL,
+      contents: [{ role: "user", parts: [{ text: JSON.stringify(Object.fromEntries(entries)) }] }],
+      config: {
+        systemInstruction: `Translate the values of this JSON object into ${target}.
+
+- Reply with a JSON object using exactly the same keys. Translate only the values.
+- The values are HTML. Keep every tag and attribute exactly as it is and translate only the visible text.
+- Keep drug names, dosages, units, measurements, lab names and ICD/CPT codes in their internationally recognised form.
+- Keep clinical register. Call the person the patient, never a client.
+- Do not add, remove or reorder any content.`,
+        responseMimeType: "application/json",
+        temperature: 0.1,
+        thinkingConfig: { thinkingBudget: 0 },
+      },
+    });
+    const parsed = JSON.parse(response?.text?.trim() || "{}");
+    return Object.fromEntries(
+      entries
+        .map(([key]) => [key, parsed?.[key]])
+        .filter(([, value]) => typeof value === "string" && value.trim())
+    );
+  } catch (err) {
+    logError("soap.translate_failed", err);
+    return null;
   }
 }

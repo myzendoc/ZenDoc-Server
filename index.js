@@ -1,6 +1,7 @@
 import { createServer } from "http";
 import { Server } from "socket.io";
 import { cpus } from "os";
+import { randomUUID } from "crypto";
 import { createWorker } from "./worker.js";
 import { createNewTransport } from "./transport.js";
 import pidusage from "pidusage";
@@ -348,7 +349,7 @@ io.on("connection", (socket) => {
     callback?.({ status: "ok", rooms: [...allowedRooms] });
   });
 
-  socket.on("waiting:request", async ({ room, peerId, username } = {}, callback) => {
+  socket.on("waiting:request", async ({ room, peerId, username, readmitToken } = {}, callback) => {
     if (!room || !peerId || !username) {
       logSocketAudit(socket, {
         action: "waiting:request",
@@ -418,6 +419,19 @@ io.on("connection", (socket) => {
       return;
     }
     if (isRequesterCreator) {
+      callback?.({ autoAdmit: true });
+      return;
+    }
+
+    if (consumeReadmitGrant(room, readmitToken)) {
+      if (!(socket.data.admittedRooms instanceof Set)) socket.data.admittedRooms = new Set();
+      socket.data.admittedRooms.add(room);
+      logSocketAudit(socket, {
+        action: "waiting:readmit",
+        payload: { username },
+        resourceId: room,
+        metadata: { peerId },
+      });
       callback?.({ autoAdmit: true });
       return;
     }
@@ -736,6 +750,7 @@ io.on("connection", (socket) => {
     try {
       const assist = await maybeAssist(membership.room, {
         language: sessionManager.getTranscriptLanguage(membership.room),
+        session: sessionManager.getSessionContext(membership.room),
         force: true,
       });
       if (assist) io.to(`${membership.room}-creator`).emit("assist:update", assist);
@@ -938,7 +953,7 @@ io.on("connection", (socket) => {
     handleDisconnecting(socket);
     // Covers the host simply closing the tab, not just pressing End.
     if (membership?.room && ["creator", "admin"].includes(membership.role)) {
-      endMeetingForRoom(membership.room, "host_left");
+      scheduleHostExit(membership.room, "host_left");
     }
   });
 });
@@ -1078,12 +1093,14 @@ async function addUserCall(user, socket) {
   socket.join(room);
   if (["creator", "admin"].includes(role)) {
     socket.join(`${room}-creator`);
+    if (cancelHostExit(room)) io.to(room).emit("meeting:host-returned", { room });
   }
   socket.data.admittedRooms?.delete(room);
   const filteredProducers = rooms.get(room)?.producers || [];
   socket.emit("currentProducers", filteredProducers);
   return {
     isCreator: ["creator", "admin"].includes(role),
+    readmitToken: role === "guest" ? issueReadmitGrant(room, username) : null,
     screenShareAllowed: roomObj?.screenShareAllowed !== false,
     transcriptRecordingEnabled: roomObj?.transcriptRecordingEnabled !== false,
     transcriptLanguage: sessionManager.getTranscriptLanguage(room),
@@ -1329,7 +1346,10 @@ async function produce(data, socket, callback) {
               }).catch((err) => logError("translation.emit_failed", err));
 
               recordAssistantLine(roomId, msg?.text);
-              maybeAssist(roomId, { language: sessionManager.getTranscriptLanguage(roomId) })
+              maybeAssist(roomId, {
+                language: sessionManager.getTranscriptLanguage(roomId),
+                session: sessionManager.getSessionContext(roomId),
+              })
                 .then((assist) => {
                   if (assist) io.to(`${roomId}-creator`).emit("assist:update", assist);
                 })
@@ -1657,8 +1677,62 @@ function unpipeProducers(routerIdx, producerId, consumerId) {
   }
 }
 
+// A guest who drops mid-visit should not have to knock again. The grant is
+// short lived, single use and bound to the room it was issued for.
+const READMIT_TTL_MS = 3 * 60 * 1000;
+const readmitGrants = new Map();
+
+function issueReadmitGrant(room, username) {
+  if (!room) return null;
+  const token = randomUUID();
+  const grants = readmitGrants.get(room) || new Map();
+  for (const [key, grant] of grants) {
+    if (grant.expiresAt <= Date.now()) grants.delete(key);
+  }
+  grants.set(token, { username, expiresAt: Date.now() + READMIT_TTL_MS });
+  readmitGrants.set(room, grants);
+  return token;
+}
+
+function consumeReadmitGrant(room, token) {
+  if (!room || !token) return false;
+  const grants = readmitGrants.get(room);
+  const grant = grants?.get(token);
+  if (!grant) return false;
+  grants.delete(token);
+  if (!grants.size) readmitGrants.delete(room);
+  return grant.expiresAt > Date.now();
+}
+
+// A host's network can drop mid-consultation. Hold the room briefly so a
+// reconnect resumes the same session instead of ending it for everyone.
+const HOST_GRACE_MS = 30 * 1000;
+const hostExitTimers = new Map();
+
+function cancelHostExit(room) {
+  const timer = hostExitTimers.get(room);
+  if (!timer) return false;
+  clearTimeout(timer);
+  hostExitTimers.delete(room);
+  return true;
+}
+
+function scheduleHostExit(room, reason) {
+  if (!room || hostExitTimers.has(room)) return;
+  io.to(room).emit("meeting:host-reconnecting", { room, graceMs: HOST_GRACE_MS });
+  hostExitTimers.set(
+    room,
+    setTimeout(() => {
+      hostExitTimers.delete(room);
+      endMeetingForRoom(room, reason);
+    }, HOST_GRACE_MS)
+  );
+}
+
 function endMeetingForRoom(room, reason = "host_ended") {
   if (!room) return;
+  cancelHostExit(room);
+  readmitGrants.delete(room);
   io.to(room).emit("meeting:ended", { room, reason });
   rooms.delete(room);
   waitingRooms.delete(room);

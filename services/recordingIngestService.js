@@ -44,6 +44,26 @@ function readLanguage(channel, alternative) {
   return normalizeLanguageCode(channel?.detected_language);
 }
 
+// Deepgram tags each word with a speaker when diarize is on; group the words
+// back into turns so the provider and patient are separate lines.
+export function splitBySpeaker(words) {
+  if (!Array.isArray(words) || !words.length) return [];
+  const turns = [];
+  let current = null;
+  for (const word of words) {
+    const speaker = Number.isFinite(word?.speaker) ? word.speaker : 0;
+    const text = String(word?.punctuated_word || word?.word || "").trim();
+    if (!text) continue;
+    if (!current || current.speaker !== speaker) {
+      current = { speaker, text };
+      turns.push(current);
+    } else {
+      current.text += ` ${text}`;
+    }
+  }
+  return turns.filter((turn) => turn.text.trim());
+}
+
 // The audio is held in memory only: it goes to Deepgram and is dropped. It is
 // never written to disk or to the database.
 export async function transcribeRecording(buffer, { mimeType, language } = {}) {
@@ -58,6 +78,7 @@ export async function transcribeRecording(buffer, { mimeType, language } = {}) {
     punctuate: "true",
     smart_format: "true",
     paragraphs: "true",
+    diarize: "true",
   });
 
   const controller = new AbortController();
@@ -90,6 +111,7 @@ export async function transcribeRecording(buffer, { mimeType, language } = {}) {
 
     return {
       text,
+      turns: splitBySpeaker(alternative?.words),
       language: readLanguage(channel, alternative) || normalizeLanguageCode(deepgram.expected) || "",
       durationSeconds: Math.round(Number(data?.metadata?.duration) || 0),
     };

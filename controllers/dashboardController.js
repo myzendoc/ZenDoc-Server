@@ -12,16 +12,17 @@ import {
   renameMeetingSession,
 } from "../services/meetingSessionService.js";
 import { createSoapNote, getSoapNote, getSoapNotesByMeeting, getSoapNotesBySession, replaceSoapNoteForTemplate, updateSoapNoteSection } from "../services/soapNoteService.js";
-import { generateClinicalNote } from "../services/soapsService.js";
+import { generateClinicalNote, translateNoteContent } from "../services/soapsService.js";
 import { listNoteTemplates, resolveTemplateId } from "../utils/noteTemplates.js";
-import { resolveNoteLanguage } from "../utils/languages.js";
+import { listSupportedLanguages, resolveLanguage, resolveNoteLanguage } from "../utils/languages.js";
 import { getDominantTranscriptLanguage } from "../services/transcriptService.js";
 import { indexInBackground, indexPrivateNote, indexSoapNote } from "../services/knowledgeIndexService.js";
 import { createPrivateNote, getPrivateNotesByMeeting, getPrivateNotesBySession, updatePrivateNote } from "../services/privateNoteService.js";
+import { getAssistantNote } from "../services/assistantNoteService.js";
 import { getTranscriptsByRoom } from "../services/transcriptService.js";
 import { FREE_SOAP_TRANSCRIPT_LIMIT, getUserEntitlements, isFreeSessionLimitExceeded } from "../services/entitlementService.js";
 import { isUserIdActive } from "../services/userService.js";
-import { sendPatientMeetingInviteEmail } from "../utils/mailer.js";
+import { sendEnterpriseEnquiryEmail, sendPatientMeetingInviteEmail } from "../utils/mailer.js";
 import { buildInviteMessage, isSmsConfigured, normalizePhoneNumber, sendSms } from "../utils/sms.js";
 import { sendErrorResponse } from "../utils/errors.js";
 import { canAccessMeeting, serializePublicMeeting } from "../utils/authorization.js";
@@ -291,8 +292,14 @@ export async function getNotesMeeting(req, res) {
       limitedTranscripts.length > 0 &&
       Boolean(session.endedAt || session?.meeting?.endedAt);
 
+    const assistantNote = await getAssistantNote({
+      meetingSessionId: session.fallbackMeeting ? undefined : session._id,
+      meetingId: session.meeting._id,
+    });
+
     res.json({
       meeting: serializeSessionRecord(session, req),
+      assistantNote,
       transcripts: limitedTranscripts,
       notes: limitedNotes,
       privateNotes,
@@ -509,6 +516,68 @@ export async function getInviteChannels(req, res) {
     });
   } catch (err) {
     sendErrorResponse(res, err, { fallback: "Failed to load invite options", status: 500, event: "meeting.invite_options_failed" });
+  }
+}
+
+// Returns a translated copy for reading; nothing stored changes.
+export async function translateMeetingNote(req, res) {
+  try {
+    const session = await resolveSessionByParam(req.params.id);
+    if (!session) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    if (!canAccessMeeting(session.meeting, req.user)) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+    const language = resolveLanguage(req.body?.language);
+    if (!language || language === "auto") {
+      res.status(400).json({ error: "Choose a language to translate into" });
+      return;
+    }
+    const note = await getSoapNote(req.params.noteId);
+    if (!note) {
+      res.status(404).json({ error: "Note not found" });
+      return;
+    }
+    const content = await translateNoteContent(note.content, { to: language });
+    if (!content) {
+      res.status(502).json({ error: "Could not translate that note, try again" });
+      return;
+    }
+    res.json({ content, language });
+  } catch (err) {
+    sendErrorResponse(res, err, { fallback: "Failed to translate note", status: 500, event: "meeting.note_translate_failed" });
+  }
+}
+
+const ENQUIRY_FIELDS = [
+  "firstName", "lastName", "workEmail", "phone", "jobTitle", "organisation", "website",
+  "orgType", "professionals", "locations", "useCase", "expectedUsers",
+  "timeline", "budget", "requirements", "contactPreference",
+];
+
+// Public: a sales form, so no PHI and no session.
+export async function submitEnterpriseEnquiry(req, res) {
+  try {
+    const body = req.body || {};
+    const email = String(body.workEmail || "").trim();
+    if (!String(body.firstName || "").trim() || !String(body.organisation || "").trim()) {
+      res.status(400).json({ error: "Name and organisation are required" });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: "Enter a valid work email address" });
+      return;
+    }
+    const fields = Object.fromEntries(
+      ENQUIRY_FIELDS.map((key) => [key, String(body[key] || "").trim().slice(0, 1000)]).filter(([, v]) => v)
+    );
+    await sendEnterpriseEnquiryEmail(fields);
+    res.json({ status: "ok" });
+  } catch (err) {
+    sendErrorResponse(res, err, { fallback: "Could not send your enquiry", status: 500, event: "enterprise.enquiry_failed" });
   }
 }
 

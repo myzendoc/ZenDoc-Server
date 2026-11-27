@@ -243,8 +243,11 @@ const voiceAfterLimit = await call(ingestRecording, {
   headers: { "content-type": "audio/webm", "x-recording-kind": "voice_visit" },
   body: audio,
 });
-check("a voice visit still works once uploads are exhausted", () => {
-  assert.equal(voiceAfterLimit.status, 200, JSON.stringify(voiceAfterLimit.data));
+check("GATING: a voice visit is held to the visit cap, not the upload counter", () => {
+  // Three uploads already produced three documented visits, so the free visit
+  // allowance is what refuses this one.
+  assert.equal(voiceAfterLimit.status, 402, JSON.stringify(voiceAfterLimit.data));
+  assert.equal(voiceAfterLimit.data.code, "visit_limit_reached");
 });
 
 // ---- deleting an upload must not refund the allowance ----

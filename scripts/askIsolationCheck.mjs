@@ -57,7 +57,7 @@ mock.module("../services/soapsService.js", {
         generateContent: async ({ contents }) => {
           lastPrompt = contents?.[0]?.parts?.[0]?.text || "";
           lastContext = lastPrompt.split("\n\nQuestion:")[0];
-          return { text: "Stubbed answer citing [1]." };
+          return { text: "Stubbed answer about the retrieved records." };
         },
       },
     }),
@@ -206,15 +206,20 @@ const aliceAnswer = await askQuestion({
   request: { ipAddress: "127.0.0.1", userAgent: "check" },
 });
 
-check("the owning provider gets a cited answer", () => {
+check("the owning provider gets an answer from its own records", () => {
   assert.ok(!aliceAnswer.error, `unexpected error: ${aliceAnswer.error}`);
-  assert.ok(aliceAnswer.sources.length > 0, "no sources returned");
-  assert.ok(aliceAnswer.answer.includes("[1]"), "answer carried no citation");
+  assert.ok(aliceAnswer.answer.trim().length > 0, "no answer returned");
+  assert.ok(aliceAnswer.searched > 0, "nothing was searched");
 });
 
-check("retrieved sources name the right visit", () => {
-  assert.equal(aliceAnswer.sources[0].meetingTitle, "Chris Walker follow-up");
-  assert.ok(aliceAnswer.sources.every((s) => s.excerpt), "a source came back with no excerpt");
+check("the answer carries no sources or citation markers", () => {
+  assert.equal(aliceAnswer.sources, undefined, "sources were sent back to the caller");
+  assert.ok(!/\[\d+\]/.test(aliceAnswer.answer), "answer carried a citation marker");
+});
+
+check("the retrieved context names the right visit", () => {
+  assert.ok(lastContext.includes("Chris Walker follow-up"), "the caller's visit was not retrieved");
+  assert.ok(lastContext.includes("migraine"), "the retrieved context held no record text");
 });
 
 check("ISOLATION: the retrieved context holds no other provider's PHI", () => {
@@ -224,11 +229,8 @@ check("ISOLATION: the retrieved context holds no other provider's PHI", () => {
   assert.ok(lastContext.includes("migraine"), "context was missing the caller's own records");
 });
 
-check("ISOLATION: no returned source belongs to another provider", () => {
-  for (const source of aliceAnswer.sources) {
-    assert.notEqual(source.meetingId, String(bob.meeting._id));
-    assert.notEqual(source.meetingTitle, "Dana Reyes diabetes review");
-  }
+check("ISOLATION: no disclosed record belongs to another provider", () => {
+  assert.ok(!lastContext.includes("Dana Reyes diabetes review"), "another provider's visit was disclosed");
 });
 
 lastPrompt = "";
@@ -239,7 +241,7 @@ const bobAnswer = await askQuestion({
   request: { ipAddress: "127.0.0.1", userAgent: "check" },
 });
 check("ISOLATION: the other provider reaches none of those records", () => {
-  assert.equal(bobAnswer.sources.length, 0, "the other provider retrieved something");
+  assert.equal(lastContext, "", "the other provider retrieved something");
   assert.equal(lastPrompt, "", "the model was called with another provider's question context");
   assert.ok(bobAnswer.searched > 0, "bob's own records were not searched at all");
   assert.ok(/nothing/i.test(bobAnswer.answer), `unexpected answer: ${bobAnswer.answer}`);
@@ -283,9 +285,11 @@ const crossVisit = await askQuestion({
 });
 check("a global Ask considers every visit the provider owns", () => {
   assert.equal(crossVisit.searched, ownedChunkCount, "retrieval did not scan all owned chunks");
-  assert.ok(crossVisit.sources.length > 0, "the second visit was not reachable");
-  const titles = crossVisit.sources.map((source) => source.meetingTitle);
-  assert.ok(titles.includes("Chris Walker ankle injury"), `second visit missing from ${titles.join(", ")}`);
+  assert.ok(crossVisit.answer.trim().length > 0, "the second visit was not reachable");
+  assert.ok(
+    lastContext.includes("Chris Walker ankle injury"),
+    `second visit missing from the retrieved context`
+  );
 });
 
 lastPrompt = "";
@@ -299,9 +303,7 @@ check("SCOPING: a note-scoped Ask cannot see the provider's other visits", () =>
   for (const term of ["Ibuprofen", "malleolus", "sprain"]) {
     assert.ok(!lastContext.includes(term), `the scoped context leaked "${term}" from another visit`);
   }
-  for (const source of scopedOther.sources || []) {
-    assert.notEqual(source.meetingTitle, "Chris Walker ankle injury");
-  }
+  assert.ok(!lastContext.includes("Chris Walker ankle injury"), "the scoped ask reached another visit");
 });
 
 lastPrompt = "";
@@ -317,11 +319,9 @@ const scopedChunks = await KnowledgeChunk.find(
 ).lean();
 check("session-scoped Ask returns only that session's records", () => {
   assert.ok(!scoped.error, `unexpected error: ${scoped.error}`);
-  assert.ok(scoped.sources.length > 0, "scoped ask found nothing");
+  assert.ok(lastContext.includes("Chris Walker follow-up"), "scoped ask found nothing");
   assert.ok(scopedChunks.length > 0, "the session had nothing indexed");
-  for (const source of scoped.sources) {
-    assert.equal(source.meetingTitle, "Chris Walker follow-up", "a foreign visit was returned");
-  }
+  assert.ok(!lastContext.includes("Chris Walker ankle injury"), "a foreign visit was returned");
   assert.ok(!lastContext.includes("metformin"), "scoped context leaked another provider's plan");
   assert.ok(!lastContext.includes("Ibuprofen"), "scoped context leaked another visit");
 });
@@ -353,13 +353,15 @@ check("the audit trail does not store the question text", () => {
 });
 
 await deleteMeetingSessionWithData(alice.session._id, { actorId: alice.user._id, reason: "check" });
+lastPrompt = "";
+lastContext = "";
 const afterDelete = await askQuestion({
   question: "What symptoms did the patient report about headaches?",
   actor: { _id: alice.user._id, role: "provider" },
 });
 check("deleted visits stop being searchable", () => {
-  const titles = (afterDelete.sources || []).map((s) => s.meetingTitle);
-  assert.ok(!titles.includes("Chris Walker follow-up"), "a deleted visit is still retrievable");
+  assert.ok(!afterDelete.error, `unexpected error: ${afterDelete.error}`);
+  assert.ok(!lastContext.includes("Chris Walker follow-up"), "a deleted visit is still retrievable");
 });
 
 const survivingChunks = await KnowledgeChunk.countDocuments({ meetingSessionId: alice.session._id });
