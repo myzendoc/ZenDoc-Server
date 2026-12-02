@@ -12,6 +12,8 @@ const soapNoteSchema = new mongoose.Schema(
     summary: { type: String },
     language: { type: String },
     template: { type: String, default: "soap", index: true },
+    // Provider-edited section titles, encrypted like the content.
+    labels: { type: Object },
   },
   { timestamps: true }
 );

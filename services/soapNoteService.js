@@ -7,11 +7,14 @@ import { logError } from "../utils/logging.js";
 // Sections encrypted individually so one can be updated alone.
 export const SOAP_CONTENT_CONTEXT = "SoapNote.content";
 export const SOAP_SUMMARY_CONTEXT = "SoapNote.summary";
+export const SOAP_LABEL_CONTEXT = "SoapNote.labels";
+const MAX_LABEL_LENGTH = 80;
 
 function decryptNote(note) {
   if (!note) return null;
   const plain = typeof note.toObject === "function" ? note.toObject() : { ...note };
   plain.content = decryptValues(plain.content, SOAP_CONTENT_CONTEXT);
+  if (plain.labels) plain.labels = decryptValues(plain.labels, SOAP_LABEL_CONTEXT);
   if (plain.summary) {
     const summary = decryptFieldOrNull(plain.summary, SOAP_SUMMARY_CONTEXT);
     if (summary === null) logError("phi.soap_summary_decrypt_failed", new Error(`SoapNote ${plain._id} summary unreadable`));
@@ -93,6 +96,22 @@ export async function replaceSoapNoteForTemplate({ roomId, content, meetingId, m
 export async function getSoapNote(id) {
   if (!id) return null;
   const note = await SoapNote.findById(id).lean();
+  return decryptNote(note);
+}
+
+export async function updateSoapNoteLabel(id, section, label) {
+  if (!id || !section) return null;
+  const note = await SoapNote.findById(id);
+  if (!note) return null;
+  if (!getTemplateSectionKeys(note.template).includes(section)) return null;
+  const text = String(label || "").replace(/\s+/g, " ").trim().slice(0, MAX_LABEL_LENGTH);
+  const next = { ...(note.labels || {}) };
+  // An empty title falls back to the template's own label.
+  if (text) next[section] = encryptField(text, `${SOAP_LABEL_CONTEXT}.${section}`);
+  else delete next[section];
+  note.labels = Object.keys(next).length ? next : undefined;
+  note.markModified("labels");
+  await note.save();
   return decryptNote(note);
 }
 

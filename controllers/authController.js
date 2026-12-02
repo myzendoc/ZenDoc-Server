@@ -460,5 +460,12 @@ export async function verifyGoogleProfile(profile) {
   const googleId = profile?.id || "";
   const firstName = profile?.name?.givenName || profile?.displayName || "User";
   const lastName = profile?.name?.familyName || "";
-  return authenticateGoogleUser({ googleId, email, firstName, lastName });
+  const result = await authenticateGoogleUser({ googleId, email, firstName, lastName });
+  // A first Google sign-in is a registration, so it gets the same welcome.
+  if (result?.created) {
+    sendWelcomeEmail({ email: result.user?.email, firstName: result.user?.firstName }).catch((err) =>
+      logError("auth.welcome_email_failed", err)
+    );
+  }
+  return result;
 }

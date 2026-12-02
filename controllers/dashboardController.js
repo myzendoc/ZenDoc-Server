@@ -11,7 +11,7 @@ import {
   listMeetingSessionsWithContext,
   renameMeetingSession,
 } from "../services/meetingSessionService.js";
-import { createSoapNote, getSoapNote, getSoapNotesByMeeting, getSoapNotesBySession, replaceSoapNoteForTemplate, updateSoapNoteSection } from "../services/soapNoteService.js";
+import { createSoapNote, getSoapNote, getSoapNotesByMeeting, getSoapNotesBySession, replaceSoapNoteForTemplate, updateSoapNoteLabel, updateSoapNoteSection } from "../services/soapNoteService.js";
 import { generateClinicalNote, translateNoteContent } from "../services/soapsService.js";
 import { listNoteTemplates, resolveTemplateId } from "../utils/noteTemplates.js";
 import { listSupportedLanguages, resolveLanguage, resolveNoteLanguage } from "../utils/languages.js";
@@ -679,10 +679,14 @@ export async function updateMeetingNote(req, res) {
   try {
     const section = String(req.body?.section || "").trim().toLowerCase();
     const content = String(req.body?.content ?? "");
-    if (!section || !["subjective", "objective", "assessment", "plan"].includes(section)) {
-      res.status(400).json({ error: "Valid SOAP section is required" });
+    const editingLabel = typeof req.body?.label === "string";
+    // The template decides which sections exist; the service checks against it.
+    if (!/^[a-z_]{1,40}$/.test(section)) {
+      res.status(400).json({ error: "Valid note section is required" });
       return;
     }
+    const applyEdit = (noteId) =>
+      editingLabel ? updateSoapNoteLabel(noteId, section, req.body.label) : updateSoapNoteSection(noteId, section, content);
 
     const session = await getMeetingSessionWithContext(req.params.id);
     if (session) {
@@ -695,8 +699,12 @@ export async function updateMeetingNote(req, res) {
         res.status(404).json({ error: "Note not found" });
         return;
       }
-      const note = await updateSoapNoteSection(req.params.noteId, section, content);
-      indexInBackground(() => indexSoapNote(req.params.noteId), "soap");
+      const note = await applyEdit(req.params.noteId);
+      if (!note) {
+        res.status(400).json({ error: "That section is not part of this note" });
+        return;
+      }
+      if (!editingLabel) indexInBackground(() => indexSoapNote(req.params.noteId), "soap");
       res.json({ note });
       return;
     }
@@ -716,8 +724,12 @@ export async function updateMeetingNote(req, res) {
       res.status(404).json({ error: "Note not found" });
       return;
     }
-    const note = await updateSoapNoteSection(req.params.noteId, section, content);
-    indexInBackground(() => indexSoapNote(req.params.noteId), "soap");
+    const note = await applyEdit(req.params.noteId);
+    if (!note) {
+      res.status(400).json({ error: "That section is not part of this note" });
+      return;
+    }
+    if (!editingLabel) indexInBackground(() => indexSoapNote(req.params.noteId), "soap");
     res.json({ note });
   } catch {
     res.status(400).json({ error: "Failed to update note" });

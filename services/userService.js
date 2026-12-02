@@ -218,6 +218,7 @@ export async function authenticateGoogleUser({ googleId, email, firstName, lastN
   const normalizedEmail = String(email || "").toLowerCase().trim();
   if (!googleId || !normalizedEmail) throw new Error("Missing Google profile");
 
+  let created = false;
   let user = await User.findOne({ googleId });
   if (!user) {
     user = await User.findOne({ email: normalizedEmail });
@@ -245,9 +246,10 @@ export async function authenticateGoogleUser({ googleId, email, firstName, lastN
       role: "provider",
       status: "active",
     });
+    created = true;
   }
 
-  return { user: sanitizeUser(user), mfaRequired: Boolean(user.mfa?.enabled) };
+  return { user: sanitizeUser(user), mfaRequired: Boolean(user.mfa?.enabled), created };
 }
 
 export async function findUserByEmail(email) {
