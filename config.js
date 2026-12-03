@@ -1,4 +1,7 @@
+import 'dotenv/config'
 
+// Must be the server's public IP in production, or calls connect with no audio or video.
+const ANNOUNCED_IP = process.env.MEDIASOUP_ANNOUNCED_IP || '192.168.1.115'
 
 export const config ={
     mediasoup:{
@@ -41,7 +44,7 @@ export const config ={
                 {
                     protocol:"udp",
                     ip:'0.0.0.0',
-                    announcedAddress:'192.168.1.115',
+                    announcedAddress:ANNOUNCED_IP,
                     portRange:
 					{
 						min : 40000,
@@ -51,7 +54,7 @@ export const config ={
                 {
                     protocol:"tcp",
                     ip:'0.0.0.0',
-                    announcedAddress:'192.168.1.115',
+                    announcedAddress:ANNOUNCED_IP,
                     portRange:
 					{
 						min : 40000,
@@ -69,7 +72,7 @@ export const config ={
                 {
                     protocol:"udp",
                     ip:'0.0.0.0',
-                    announcedAddress:'192.168.1.115',
+                    announcedAddress:ANNOUNCED_IP,
                     portRange:
 					{
 						min : 40000,
@@ -81,7 +84,7 @@ export const config ={
       listenInfo: {
         protocol: "udp",
         ip: "0.0.0.0",
-        announcedAddress: '192.168.1.115',
+        announcedAddress: ANNOUNCED_IP,
         portRange: {
           min: 30000,
           max: 39999,
